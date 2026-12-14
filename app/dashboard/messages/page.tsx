@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { NewRuleButton } from "@/components/dashboard/new-rule-button";
 import { useBudget } from "@/lib/budget-store";
+import { useInboxChanges } from "@/lib/use-inbox-changes";
 import { formatCurrency } from "@/lib/format-currency";
 import type { CategoryType } from "@/lib/budget-types";
 import type { InboxMessage, InboxPreview, PendingSmsSummary } from "@/lib/sms-inbox-types";
@@ -168,16 +169,15 @@ export default function MessagesPage() {
     const requestVersion = loadVersion;
     void load();
     const refresh = () => { if (!busyRef.current && document.visibilityState === "visible") void load(); };
-    const timer = setInterval(refresh, 30000);
-    window.addEventListener("focus", refresh);
     window.addEventListener("bajeti-rules-changed", refresh);
     return () => {
       requestVersion.current++;
-      clearInterval(timer);
-      window.removeEventListener("focus", refresh);
       window.removeEventListener("bajeti-rules-changed", refresh);
     };
   }, [load]);
+  // Reload only when the phone uploads or another device changes the inbox.
+  const refreshOnChange = useCallback(() => { if (!busyRef.current) void load(); }, [load]);
+  useInboxChanges(refreshOnChange);
   const act: MessageAction = async (ids, action, edits) => {
     if (busyRef.current) return "Another message action is in progress";
     loadVersion.current++;

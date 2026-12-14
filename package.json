@@ -14,6 +14,7 @@
     "drop:legacy-transaction-amount": "node scripts/drop-legacy-transaction-amount-column.mjs",
     "lint": "eslint",
     "migrate:sms-inbox": "node scripts/migrate-sms-inbox.mjs",
+    "migrate:sms-egress": "node scripts/migrate-sms-egress.mjs",
     "test:sms-inbox": "node --test scripts/test-sms-inbox.mjs"
   },
   "dependencies": {

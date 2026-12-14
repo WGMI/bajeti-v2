@@ -38,7 +38,7 @@ Accepts up to 100 messages. Returns `{ ok, accepted, receipts: [{ localId, id, s
 
 Returns `{ messages, summary }`. Omit `summary=1` to include pending message bodies and parsed previews. The summary includes `savedBalance`, pending `income`, `expenses`, `balance`, `count`, `needsReview`, and `lastUploadedAt`.
 
-Saved and pending rows are read in one database statement so concurrent imports cannot appear in both sides of a preview. Totals follow the existing monthly summary: expense fees count as outflow and transfers do not change net income/expense totals. Already-saved transactions, duplicate pending SMS, dismissed rows, and unparseable messages do not contribute. A review count indicates omissions. Rules and settings are read afresh on every request.
+Saved and pending rows are read in one database statement so concurrent imports cannot appear in both sides of a preview. That statement reads only the pending rows, the saved transactions whose keyed fingerprints match them (and the other legs of matched transfers), and the requested month's income and expenses; it never reads the full transaction history or saved SMS text. Pending messages that match a saved transaction are marked `synced`. Totals follow the existing monthly summary: expense fees count as outflow and transfers do not change net income/expense totals. Already-saved transactions, duplicate pending SMS, dismissed rows, and unparseable messages do not contribute. A review count indicates omissions. Rules and settings are read afresh on every request.
 
 ### `POST /api/sms/inbox/action`
 
@@ -50,7 +50,15 @@ Actions are `sync` or `dismiss`, up to 100 IDs. Single-message sync optionally a
 
 ### `GET /api/sms/inbox/state`
 
-Returns `{ messages: [{ id, status }] }` without SMS bodies for phone reconciliation. Existing raw-message transaction hashes also identify messages saved through the legacy bulk path.
+Returns `{ messages: [{ id, status }], cursor }` without SMS bodies for phone reconciliation. Pass `?since=<cursor from the previous call>` to receive only rows changed since then; the cursor overlaps by five minutes so late commits are not missed. Pending messages already saved through another path (raw-message hash, saved transfer text, or an M-PESA confirmation for a saved transfer) are marked `synced` first.
+
+### `GET /api/sms/inbox/version`
+
+Returns `{ version }`, a short string that changes whenever the inbox or a phone upload changes. Pages check it on focus and every two minutes and reload the inbox only when it changes.
+
+### Match keys
+
+`npm run migrate:sms-egress` adds keyed fingerprints of saved transfer SMS (`sms_message_fingerprint`, `sms_confirmation_key`) and of pending inbox confirmations (`sms_inbox.confirmation_key`). Run it before deploying. Keys are filled in on the next inbox request, then only for rows created or edited since; a trigger clears them when a transaction's SMS, type, owner or workspace changes.
 
 ## Rules
 
