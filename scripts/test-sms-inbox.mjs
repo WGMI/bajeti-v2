@@ -119,34 +119,67 @@ test("a dismissal only updates the signed-in user's inbox", async () => {
   assert.ok(queries.every(q => q.query.includes("user_id") && q.values.includes("alice")));
 });
 
-test("saved and pending balance use one snapshot and exclude the same saved SMS", async () => {
-  const snapshotQueries = [];
-  const row = { id, sender: "MPESA", message_encrypted: "source", fingerprint: "raw:other", received_at: "2026-11-16T09:00:00Z", status: "pending", account_id: null, transaction_id: null };
-  const saved = { id: "saved", sms_idempotency_key: "canonical:key", sms_raw_hash: "raw:saved", date: "2026-11-16", type: "expense", amount_encrypted: "100", transaction_charges: 5 };
-  const { inspectPendingMessages } = load("lib/sms-inbox.ts", {
-    "./db": { sql: async (strings, ...values) => {
-      const query = strings.join("?");
-      assert.ok(values.includes("alice"));
-      if (query.includes("AS inbox")) { snapshotQueries.push(query); return [{ inbox: [row, { ...row, fingerprint: saved.sms_raw_hash, message_encrypted: "already saved" }], saved: [saved] }]; }
-      return [];
-    } },
-    "./text-encryption": { decryptText: x => x, decryptNumber: x => Number(x), decryptOptionalNumber: (_cipher, plain) => plain, keyedFingerprint: x => `canonical:${x}` },
+// Tagged-template fake for the Neon client: nested sql`` fragments are inlined into the outer query text.
+function fakeSql(handler) {
+  const sql = (strings, ...values) => {
+    let text = strings[0];
+    const flat = [];
+    values.forEach((value, index) => {
+      if (value && value.isFragment) { text += value.text; flat.push(...value.values); } else { text += "?"; flat.push(value); }
+      text += strings[index + 1];
+    });
+    return { isFragment: true, text, values: flat, then: (resolve, reject) => Promise.resolve().then(() => handler(text, flat)).then(resolve, reject) };
+  };
+  return sql;
+}
+
+function inboxModule(sql, extra = {}) {
+  return load("lib/sms-inbox.ts", {
+    "./db": { sql },
+    "./text-encryption": { decryptText: x => x, decryptNumber: x => Number(x), decryptOptionalNumber: (_cipher, plain) => plain, keyedFingerprint: (text, purpose) => `${purpose}:${text}` },
     "./user-currency": { getUserCurrency: async () => "KES" },
     "./user-sms-settings": { getSmsTransactionDateSource: async () => "received_at" },
     "./bajeti-scope": { ensureDefaultCategoriesForScope: async () => {} },
+    "./sms-parser": smsParser,
+    "./sms-preview-service": { previewSms: async () => json({ status: "ready", preview: item().preview, smsIdempotencyKey: "key" }) },
+    ...extra,
+  });
+}
+
+const jsonValue = values => JSON.parse(values.find(v => typeof v === "string" && v.startsWith("[")));
+
+test("saved and pending balance use one snapshot and exclude the same saved SMS", async () => {
+  const snapshotQueries = [];
+  const updates = [];
+  const row = { id, sender: "MPESA", message_encrypted: "source", fingerprint: "raw:other", received_at: "2026-11-16T09:00:00Z", status: "pending", account_id: null, transaction_id: null };
+  const savedId = "44444444-4444-4444-8444-444444444444";
+  const saved = { id: savedId, type: "expense", sms_raw_hash: "raw:saved", sms_message_fingerprint: null, sms_confirmation_key: null, transfer_group_id: null, transfer_leg: null };
+  const { inspectPendingMessages } = inboxModule(fakeSql((query, values) => {
+    assert.ok(values.includes("alice"));
+    if (query.includes("AS inbox")) {
+      snapshotQueries.push({ query, values });
+      return [{ inbox: [row, { ...row, id: "55555555-5555-4555-8555-555555555555", fingerprint: saved.sms_raw_hash, message_encrypted: "already saved" }], saved: [saved], month_rows: [{ type: "expense", amount_encrypted: "100", transaction_charges: 5 }] }];
+    }
+    if (query.includes("UPDATE")) updates.push({ query, values });
+    if (query.includes("SELECT id, sms_idempotency_key")) return [{ id: savedId, sms_idempotency_key: "sms_idempotency:key" }];
+    return [];
+  }), {
     "./sms-preview-service": { previewSms: async (_user, request) => {
       assert.equal((await request.json()).message, "source");
       return json({ status: "ready", preview: item().preview, smsIdempotencyKey: "key" });
     } },
-    "./sms-parser": smsParser,
   });
   const result = await inspectPendingMessages("alice", "2026-11");
   assert.equal(snapshotQueries.length, 1);
-  assert.ok(snapshotQueries[0].includes("sms_inbox") && snapshotQueries[0].includes("FROM transactions"));
+  const { query, values } = snapshotQueries[0];
+  assert.ok(query.includes("sms_inbox") && query.includes("FROM transactions"));
+  assert.ok(values.includes("2026-11-01") && values.includes("2026-12-01"), "Saved balance reads only the requested month");
+  assert.ok(!/\bsms_message\b/.test(query), "Saved SMS text is never read");
   assert.equal(result.savedBalance, -105);
-  assert.equal(result.messages.length, 0);
+  assert.equal(result.messages.length, 0, "A message whose idempotency key is saved is not double-counted");
   const { pendingSmsTotal } = load("lib/pending-sms-total.ts");
   assert.equal(result.savedBalance + pendingSmsTotal(result.messages, "2026-11", null).balance, -105);
+  assert.ok(updates.some(u => u.query.includes("UPDATE sms_inbox") && u.query.includes("'synced'") && jsonValue(u.values).some(m => m.tid === savedId)), "Matched messages are persisted as synced");
 });
 
 test("the inbox recognizes old transfers and both confirmations for a saved transfer", async () => {
@@ -156,43 +189,70 @@ test("the inbox recognizes old transfers and both confirmations for a saved tran
   const unrelated = "Ksh100.00 received from 0712345678.";
   const legacy = "Ksh50.00 sent to Savings.";
   const fingerprint = (text, purpose) => `${purpose}:${text}`;
-  const rows = [bank, confirmation, wrongAmount, unrelated, legacy].map((message, index) => ({
-    ...item(), id: String(index), message_encrypted: message, received_at: "2026-11-16T09:00:00Z",
-    fingerprint: fingerprint(message.toLowerCase(), "sms_raw"), transaction_id: null,
+  const inbox = [bank, confirmation, wrongAmount, unrelated, legacy].map((message, index) => ({
+    ...item(), id: String(index), message_encrypted: message, received_at: "2026-11-16T09:00:00Z", status: "pending",
+    fingerprint: fingerprint(message.toLowerCase(), "sms_raw"), transaction_id: null, confirmation_key: null, keys_indexed: false,
   }));
-  const transfer = { type: "transfer", date: "2026-11-16", amount_encrypted: "100", transfer_group_id: "pair" };
+  const transfer = { type: "transfer", sms_raw_hash: null, sms_keys_indexed: false, sms_message_fingerprint: null, sms_confirmation_key: null, transfer_group_id: "pair" };
   const saved = [
     { ...transfer, id: "out", transfer_leg: "out", sms_message: bank },
-    { ...transfer, id: "in", transfer_leg: "in" },
-    { ...transfer, id: "legacy", transfer_group_id: null, sms_message: legacy },
+    { ...transfer, id: "in", transfer_leg: "in", sms_message: null },
+    { ...transfer, id: "legacy", transfer_group_id: null, transfer_leg: null, sms_message: legacy },
   ];
-  const { inspectPendingMessages, inspectInboxStates, inspectInboxMessage } = load("lib/sms-inbox.ts", {
-    "./db": { sql: async (strings, ...values) => {
-      const query = strings.join("?");
-      assert.ok(values.includes("alice"));
-      if (query.includes("AS inbox")) {
-        assert.ok(query.includes("group_id IS NULL"));
-        return [{ inbox: rows, saved }];
-      }
-      if (query.includes("AND type = 'transfer'")) return saved;
+  const savedColumns = row => ({ id: row.id, type: row.type, sms_raw_hash: row.sms_raw_hash, sms_message_fingerprint: row.sms_message_fingerprint, sms_confirmation_key: row.sms_confirmation_key, transfer_group_id: row.transfer_group_id, transfer_leg: row.transfer_leg });
+  const queries = [];
+  const sql = fakeSql((query, values) => {
+    queries.push(query);
+    assert.ok(values.includes("alice"));
+    assert.ok(!query.includes("FROM transactions") || query.includes("group_id IS NULL"));
+    if (query.includes("FROM transactions") && query.includes("NOT sms_keys_indexed")) return saved.filter(row => !row.sms_keys_indexed).map(row => ({ id: row.id, sms_message: row.sms_message }));
+    if (query.includes("UPDATE transactions")) {
+      for (const key of jsonValue(values)) Object.assign(saved.find(row => row.id === key.id), { sms_message_fingerprint: key.fp, sms_confirmation_key: key.ck, sms_keys_indexed: true });
       return [];
-    } },
-    "./text-encryption": { decryptText: x => x, decryptNumber: Number, keyedFingerprint: fingerprint },
-    "./user-currency": { getUserCurrency: async () => "KES" },
-    "./user-sms-settings": { getSmsTransactionDateSource: async () => "received_at" },
-    "./bajeti-scope": { ensureDefaultCategoriesForScope: async () => {} },
-    "./sms-parser": smsParser,
+    }
+    if (query.includes("FROM sms_inbox") && query.includes("NOT keys_indexed")) return inbox.filter(row => row.status === "pending" && !row.keys_indexed);
+    if (query.includes("UPDATE sms_inbox i SET confirmation_key")) {
+      for (const key of jsonValue(values)) Object.assign(inbox.find(row => row.id === key.id), { confirmation_key: key.ck, keys_indexed: true });
+      return [];
+    }
+    if (query.includes("UPDATE sms_inbox i SET status = 'synced'")) {
+      for (const match of jsonValue(values)) Object.assign(inbox.find(row => row.id === match.id), { status: "synced", transaction_id: match.tid, updated: true });
+      return [];
+    }
+    if (query.includes("AS inbox")) return [{ inbox: inbox.filter(row => row.status === "pending").map(row => ({ ...row })), saved: saved.map(savedColumns), month_rows: [] }];
+    if (query.includes("WITH candidates")) return saved.map(savedColumns);
+    if (query.includes("SELECT id, status FROM sms_inbox")) return inbox.filter(row => !query.includes("updated_at >") || row.updated).map(row => ({ id: row.id, status: row.status }));
+    return [];
+  });
+  const { inspectPendingMessages, inspectInboxStates, inspectInboxMessage } = inboxModule(sql, {
     "./sms-preview-service": { previewSms: async () => json({ status: "ready", preview: { ...item().preview, type: "transfer" } }) },
   });
   const result = await inspectPendingMessages("alice", "2026-11");
   assert.deepEqual(Array.from(result.messages, message => message.id), ["2", "3"]);
+  assert.ok(saved.every(row => row.sms_keys_indexed), "Saved transfers are indexed once");
+  assert.ok(saved.find(row => row.id === "out").sms_confirmation_key.startsWith("sms_confirmation:"), "Confirmation keys are stored keyed");
   const { pendingSmsTotal } = load("lib/pending-sms-total.ts");
   assert.equal(pendingSmsTotal(result.messages, "2026-11", null).count, 2);
+
+  queries.length = 0;
   const states = await inspectInboxStates("alice");
-  assert.deepEqual(Array.from(states, state => state.status), ["synced", "synced", "pending", "pending", "synced"]);
-  const duplicate = await inspectInboxMessage("alice", rows[1]);
+  assert.equal(queries.filter(q => q.includes("UPDATE transactions")).length, 0, "Nothing left to re-index");
+  assert.deepEqual(Array.from(states.messages, state => state.status), ["synced", "synced", "pending", "pending", "synced"]);
+  assert.ok(Number.isFinite(Date.parse(states.cursor)));
+  const delta = await inspectInboxStates("alice", states.cursor);
+  assert.deepEqual(Array.from(delta.messages, state => state.id), ["0", "1", "4"], "A delta sync returns only changed rows");
+
+  const duplicate = await inspectInboxMessage("alice", { ...inbox[1], status: "pending" });
   assert.equal(duplicate.previewStatus, "duplicate");
   assert.equal(duplicate.transactionId, "out");
+});
+
+test("state sync rejects a malformed since cursor", async () => {
+  const route = load("app/api/sms/inbox/state/route.ts", {
+    "next/server": { NextResponse: { json } }, "@clerk/nextjs/server": { auth: async () => ({ userId: "alice" }) },
+    "@/lib/sms-inbox": { inspectInboxStates: () => assert.fail("Must validate first") },
+  });
+  assert.equal((await route.GET(new Request("http://localhost/api/sms/inbox/state?since=nope"))).status, 400);
 });
 
 test("direct SMS saves use the same canonical key as automatic imports, with legacy lookup", async () => {

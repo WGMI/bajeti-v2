@@ -145,7 +145,7 @@ export function decryptNumber(
 
 export function keyedFingerprint(
   input: string,
-  purpose: "sms_idempotency" | "sms_raw"
+  purpose: "sms_idempotency" | "sms_raw" | "sms_confirmation"
 ): string {
   const digest = createHmac("sha256", getKey())
     .update(`bajeti-v2:fingerprint:${purpose}\0${input}`, "utf8")

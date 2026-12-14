@@ -85,6 +85,9 @@ export async function GET(request: Request) {
       const date = new Date(Date.UTC(year, monthPart - trendMonths + index, 1));
       return date.toISOString().slice(0, 7);
     });
+    // All-time totals need every row the user has ever saved; only scan them when asked.
+    const includeAllTime = searchParams.get("allTime") === "1";
+    const rangeStart = `${trendMonthsList[0]}-01` < startDate ? `${trendMonthsList[0]}-01` : startDate;
 
     const rows = (await sql`
       SELECT
@@ -102,6 +105,7 @@ export async function GET(request: Request) {
           ? sql`t.group_id = ${scope.groupId}`
           : sql`t.user_id = ${userId} AND t.group_id IS NULL`
       }
+      ${includeAllTime ? sql`` : sql`AND t.date >= ${rangeStart} AND t.date < ${endDateExclusive}`}
     `) as SummaryTransactionRow[];
 
     const current = emptySummary();
@@ -165,7 +169,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       period: { month, startDate, endDateExclusive },
       currentMonth: withBalance(current),
-      allTime: withBalance(allTime),
+      allTime: includeAllTime ? withBalance(allTime) : null,
       trend: trendMonthsList.map((trendMonth) => ({
         month: trendMonth,
         ...withBalance(trend.get(trendMonth) ?? emptySummary()),

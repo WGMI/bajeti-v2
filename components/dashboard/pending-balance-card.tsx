@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useInboxChanges } from "@/lib/use-inbox-changes";
 import { useBudget } from "@/lib/budget-store";
 import { useEffectiveCurrency } from "@/lib/use-effective-currency";
 import { formatCurrency } from "@/lib/format-currency";
@@ -12,6 +13,10 @@ export function PendingBalanceCard() {
   const currency = useEffectiveCurrency();
   const [data, setData] = useState<{ saved: number; pending: PendingSmsSummary } | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+  const [reloads, setReloads] = useState(0);
+  const reload = useCallback(() => setReloads(count => count + 1), []);
+  // Reload the full preview only when the inbox changes or a transaction is saved here.
+  useInboxChanges(reload, !selectedGroupId);
   useEffect(() => {
     if (selectedGroupId) return;
     let active = true;
@@ -26,10 +31,8 @@ export function PendingBalanceCard() {
       } catch { if (active) setUnavailable(true); }
     }
     void refresh();
-    const timer = setInterval(() => { if (document.visibilityState === "visible") void refresh(); }, 30000);
-    window.addEventListener("focus", refresh);
-    return () => { active = false; clearInterval(timer); window.removeEventListener("focus", refresh); };
-  }, [selectedGroupId, transactions]);
+    return () => { active = false; };
+  }, [selectedGroupId, transactions, reloads]);
   if (selectedGroupId) return null;
   return <div className="rounded-xl border bg-card p-5">
     <p className="text-sm text-muted-foreground">This month’s balance</p>
