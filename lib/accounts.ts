@@ -1,6 +1,6 @@
 import { sql } from "@/lib/db";
 import { getGroupMembership } from "@/lib/groups";
-import { decryptNumber, decryptOptionalNumber } from "@/lib/text-encryption";
+import { readLedgerMonths } from "@/lib/ledger";
 
 export const DEFAULT_ACCOUNT_NAME = "Wallet";
 
@@ -96,65 +96,24 @@ export async function listAccountsForUser(userId: string, groupId: string | null
     }
     ORDER BY is_default DESC, name ASC
   `) as AccountRow[];
-  const transactions = (await sql`
-    SELECT
-      account_id,
-      amount_encrypted,
-      transaction_charges,
-      transaction_charges_encrypted,
-      type::text AS type,
-      transfer_leg::text AS transfer_leg
-    FROM transactions
-    WHERE ${
-      groupId
-        ? sql`group_id = ${groupId}`
-        : sql`user_id = ${userId} AND group_id IS NULL`
-    }
-  `) as {
-    account_id: string;
-    amount_encrypted: string | null;
-    transaction_charges: string | null;
-    transaction_charges_encrypted: string | null;
-    type: string;
-    transfer_leg: string | null;
-  }[];
+  // Balances come from the monthly ledger instead of reading every transaction.
   const totals = new Map<string, { balance: number; totalIn: number; totalOut: number }>();
-
-  for (const transaction of transactions) {
-    const encryptionSubjectId = groupId ?? userId;
-    const amount = Math.abs(
-      decryptNumber(transaction.amount_encrypted, null, {
-        userId: encryptionSubjectId,
-        field: "amount",
-      })
-    );
-    const charges = Math.max(
-      0,
-      decryptOptionalNumber(
-        transaction.transaction_charges_encrypted,
-        transaction.transaction_charges,
-        { userId: encryptionSubjectId, field: "transaction_charges" }
-      ) ?? 0
-    );
-    const total = totals.get(transaction.account_id) ?? {
-      balance: 0,
-      totalIn: 0,
-      totalOut: 0,
-    };
-    if (
-      transaction.type === "income" ||
-      (transaction.type === "transfer" && transaction.transfer_leg === "in")
-    ) {
-      total.balance += amount;
-      total.totalIn += amount;
-    } else if (transaction.type === "expense") {
-      total.balance -= amount + charges;
-      total.totalOut += amount + charges;
-    } else if (transaction.type === "transfer" && transaction.transfer_leg === "out") {
-      total.balance -= amount;
-      total.totalOut += amount;
+  for (const { lines } of await readLedgerMonths(userId, groupId)) {
+    for (const line of lines) {
+      if (!line.accountId) continue;
+      const total = totals.get(line.accountId) ?? { balance: 0, totalIn: 0, totalOut: 0 };
+      if (line.type === "income" || (line.type === "transfer" && line.leg === "in")) {
+        total.balance += line.amount;
+        total.totalIn += line.amount;
+      } else if (line.type === "expense") {
+        total.balance -= line.amount + line.charges;
+        total.totalOut += line.amount + line.charges;
+      } else if (line.type === "transfer" && line.leg === "out") {
+        total.balance -= line.amount;
+        total.totalOut += line.amount;
+      }
+      totals.set(line.accountId, total);
     }
-    totals.set(transaction.account_id, total);
   }
 
   return accounts.map((account) => {

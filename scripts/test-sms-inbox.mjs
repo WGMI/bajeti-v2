@@ -259,7 +259,7 @@ test("direct SMS saves use the same canonical key as automatic imports, with leg
   const key = "sms|expense|100.00|KES|2026-11-16|ABC";
   let candidates;
   const noop = () => {};
-  const route = load("app/api/transactions/route.ts", {
+  const route = load("app/api/transactions/route.ts", { "@/lib/ledger": {},
     "next/server": { NextResponse: { json } }, "@clerk/nextjs/server": { auth: async () => ({ userId: "alice" }) },
     "@/lib/db": { sql: async (_strings, ...values) => { candidates = values.find(v => typeof v === "string" && v.startsWith("[")); return [{ id: "already-saved" }]; } },
     "@/lib/transaction-api": { transactionCreateResponse: (row, status) => ({ id: row.id, status }) },

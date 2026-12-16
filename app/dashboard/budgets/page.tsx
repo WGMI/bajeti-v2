@@ -41,7 +41,7 @@ function BudgetEditor() {
   const {
     budgetPlans,
     categories,
-    transactions,
+    ledger,
     upsertBudgetPlan,
     deleteBudgetPlan,
     loading,
@@ -68,16 +68,16 @@ function BudgetEditor() {
     );
   }, [categorySearch, expenseCategories]);
   const overallUsage = useMemo(
-    () => getOverallBudgetUsage(budgetPlans, transactions, categories, month),
-    [budgetPlans, categories, month, transactions]
+    () => getOverallBudgetUsage(budgetPlans, ledger, categories, month),
+    [budgetPlans, categories, month, ledger]
   );
   const categoryUsages = useMemo(
-    () => getCategoryBudgetUsages(budgetPlans, transactions, categories, month),
-    [budgetPlans, categories, month, transactions]
+    () => getCategoryBudgetUsages(budgetPlans, ledger, categories, month),
+    [budgetPlans, categories, month, ledger]
   );
   const allUsages = useMemo(
-    () => getBudgetUsages(budgetPlans, transactions, categories, month),
-    [budgetPlans, categories, month, transactions]
+    () => getBudgetUsages(budgetPlans, ledger, categories, month),
+    [budgetPlans, categories, month, ledger]
   );
   const planByCategory = useMemo(() => {
     const map = new Map(budgetPlans

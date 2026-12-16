@@ -1,3 +1,5 @@
+// Usage: node scripts/run-sql-migration.mjs <file.sql>
+// Runs every statement in one transaction. Semicolons inside $$-quoted bodies are kept.
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { neon } from "@neondatabase/serverless";
@@ -7,10 +9,10 @@ for (const name of [".env.local", ".env"]) {
   if (existsSync(path)) process.loadEnvFile(path);
 }
 if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
-const sql = neon(process.env.DATABASE_URL);
-const source = readFileSync(new URL("./migrate-sms-egress.sql", import.meta.url), "utf8");
+const file = process.argv[2];
+if (!file) throw new Error("Pass the .sql file to run");
+const source = readFileSync(resolve(process.cwd(), file), "utf8");
 
-// Split on semicolons outside $$-quoted function bodies.
 const statements = [];
 let current = "", quoted = false;
 for (const line of source.split("\n")) {
@@ -21,5 +23,6 @@ for (const line of source.split("\n")) {
 }
 if (current.trim()) statements.push(current.trim());
 
+const sql = neon(process.env.DATABASE_URL);
 await sql.transaction(statements.map(s => sql.query(s)));
-console.log(`SMS egress schema is ready (${statements.length} statements). Match keys fill in on the next inbox request.`);
+console.log(`${file}: ${statements.length} statements applied.`);

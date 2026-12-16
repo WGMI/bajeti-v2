@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { sql } from "@/lib/db";
 import { getBajetiScope } from "@/lib/bajeti-scope";
-import { decryptNumber, decryptOptionalNumber } from "@/lib/text-encryption";
+import { readLedgerMonths } from "@/lib/ledger";
+import type { LedgerLine } from "@/lib/ledger-types";
 
 type Summary = {
   income: number;
@@ -10,16 +11,6 @@ type Summary = {
   transactionCharges: number;
   expenses: number;
   transactionsCount: number;
-};
-
-type SummaryTransactionRow = {
-  date: string;
-  type: string;
-  amount_encrypted: string | null;
-  transaction_charges: string | null;
-  transaction_charges_encrypted: string | null;
-  category_id: string;
-  category_name: string | null;
 };
 
 function isValidMonth(month: string): boolean {
@@ -50,14 +41,14 @@ function emptySummary(): Summary {
   };
 }
 
-function addTransaction(summary: Summary, type: string, amount: number, charges: number) {
-  summary.transactionsCount += 1;
-  if (type === "income") {
-    summary.income += amount;
-  } else if (type === "expense") {
-    summary.expensePrincipal += amount;
-    summary.transactionCharges += charges;
-    summary.expenses += amount + charges;
+function addLine(summary: Summary, line: LedgerLine) {
+  summary.transactionsCount += line.count;
+  if (line.type === "income") {
+    summary.income += line.amount;
+  } else if (line.type === "expense") {
+    summary.expensePrincipal += line.amount;
+    summary.transactionCharges += line.charges;
+    summary.expenses += line.amount + line.charges;
   }
 }
 
@@ -85,29 +76,8 @@ export async function GET(request: Request) {
       const date = new Date(Date.UTC(year, monthPart - trendMonths + index, 1));
       return date.toISOString().slice(0, 7);
     });
-    // All-time totals need every row the user has ever saved; only scan them when asked.
-    const includeAllTime = searchParams.get("allTime") === "1";
-    const rangeStart = `${trendMonthsList[0]}-01` < startDate ? `${trendMonthsList[0]}-01` : startDate;
-
-    const rows = (await sql`
-      SELECT
-        t.date::text AS date,
-        t.type::text AS type,
-        t.amount_encrypted,
-        t.transaction_charges,
-        t.transaction_charges_encrypted,
-        t.category_id,
-        COALESCE(c.name, 'Unknown') AS category_name
-      FROM transactions t
-      LEFT JOIN categories c ON c.id = t.category_id
-      WHERE ${
-        scope.groupId
-          ? sql`t.group_id = ${scope.groupId}`
-          : sql`t.user_id = ${userId} AND t.group_id IS NULL`
-      }
-      ${includeAllTime ? sql`` : sql`AND t.date >= ${rangeStart} AND t.date < ${endDateExclusive}`}
-    `) as SummaryTransactionRow[];
-
+    // Totals come from the monthly ledger, so no transaction rows are read here.
+    const months = await readLedgerMonths(userId, scope.groupId);
     const current = emptySummary();
     const allTime = emptySummary();
     const trend = new Map(trendMonthsList.map((trendMonth) => [trendMonth, emptySummary()]));
@@ -122,42 +92,35 @@ export async function GET(request: Request) {
       }
     >();
 
-    for (const row of rows) {
-      const encryptionSubjectId = scope.groupId ?? userId;
-      const amount = Math.abs(
-        decryptNumber(row.amount_encrypted, null, {
-          userId: encryptionSubjectId,
-          field: "amount",
-        })
-      );
-      const charges = Math.max(
-        0,
-        decryptOptionalNumber(
-          row.transaction_charges_encrypted,
-          row.transaction_charges,
-          { userId: encryptionSubjectId, field: "transaction_charges" }
-        ) ?? 0
-      );
-      addTransaction(allTime, row.type, amount, charges);
-
-      const rowMonth = row.date.slice(0, 7);
-      const trendSummary = trend.get(rowMonth);
-      if (trendSummary) addTransaction(trendSummary, row.type, amount, charges);
-      if (row.date < startDate || row.date >= endDateExclusive) continue;
-
-      addTransaction(current, row.type, amount, charges);
-      if (row.type === "expense") {
-        const category = expenseByCategory.get(row.category_id) ?? {
-          categoryId: row.category_id,
-          categoryName: row.category_name ?? "Unknown",
-          principal: 0,
-          transactionCharges: 0,
-          amount: 0,
-        };
-        category.principal += amount;
-        category.transactionCharges += charges;
-        category.amount += amount + charges;
-        expenseByCategory.set(row.category_id, category);
+    for (const { month: lineMonth, lines } of months) {
+      for (const line of lines) {
+        addLine(allTime, line);
+        const trendSummary = trend.get(lineMonth);
+        if (trendSummary) addLine(trendSummary, line);
+        if (lineMonth !== month) continue;
+        addLine(current, line);
+        if (line.type === "expense") {
+          const categoryId = line.categoryId ?? "";
+          const category = expenseByCategory.get(categoryId) ?? {
+            categoryId,
+            categoryName: "Unknown",
+            principal: 0,
+            transactionCharges: 0,
+            amount: 0,
+          };
+          category.principal += line.amount;
+          category.transactionCharges += line.charges;
+          category.amount += line.amount + line.charges;
+          expenseByCategory.set(categoryId, category);
+        }
+      }
+    }
+    if (expenseByCategory.size) {
+      const names = (await sql`SELECT id, name FROM categories
+        WHERE id::text IN (SELECT jsonb_array_elements_text(${JSON.stringify([...expenseByCategory.keys()])}::jsonb))`) as { id: string; name: string }[];
+      for (const { id, name } of names) {
+        const category = expenseByCategory.get(id);
+        if (category) category.categoryName = name ?? "Unknown";
       }
     }
 
@@ -169,7 +132,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       period: { month, startDate, endDateExclusive },
       currentMonth: withBalance(current),
-      allTime: includeAllTime ? withBalance(allTime) : null,
+      allTime: withBalance(allTime),
       trend: trendMonthsList.map((trendMonth) => ({
         month: trendMonth,
         ...withBalance(trend.get(trendMonth) ?? emptySummary()),

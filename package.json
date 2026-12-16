@@ -14,8 +14,10 @@
     "drop:legacy-transaction-amount": "node scripts/drop-legacy-transaction-amount-column.mjs",
     "lint": "eslint",
     "migrate:sms-inbox": "node scripts/migrate-sms-inbox.mjs",
-    "migrate:sms-egress": "node scripts/migrate-sms-egress.mjs",
-    "test:sms-inbox": "node --test scripts/test-sms-inbox.mjs"
+    "migrate:sms-egress": "node scripts/run-sql-migration.mjs scripts/migrate-sms-egress.sql",
+    "migrate:ledger-months": "node scripts/run-sql-migration.mjs scripts/migrate-ledger-months.sql",
+    "test:sms-inbox": "node --test scripts/test-sms-inbox.mjs",
+    "test:ledger": "node --test scripts/test-ledger.mjs"
   },
   "dependencies": {
     "@clerk/nextjs": "^6.37.3",

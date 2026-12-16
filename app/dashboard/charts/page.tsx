@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useMemo, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useUser } from "@clerk/nextjs";
 import { useSearchParams } from "next/navigation";
 import { RotateCw } from "lucide-react";
@@ -114,7 +114,7 @@ function ChartTransactions({ inspection, onClose }: {
 }
 
 function ChartBuilder({ initial, storageKey }: { initial: ChartConfig; storageKey: string }) {
-  const { accounts, categories, transactions, groups, selectedGroupId, dataScope, loading, error, refetch } = useBudget();
+  const { accounts, categories, ledger, loadTransactions, groups, selectedGroupId, dataScope, loading, error, refetch } = useBudget();
   const { firstDayOfWeek, dateFormat } = useSettings();
   const currency = useEffectiveCurrency();
   const [config, setConfig] = useState(initial);
@@ -124,8 +124,29 @@ function ChartBuilder({ initial, storageKey }: { initial: ChartConfig; storageKe
   const [savedId, setSavedId] = useState("");
   const [notice, setNotice] = useState("");
   const [inspection, setInspection] = useState<{ label: string; transactions: Transaction[] } | null>(null);
-  const scoped = dataScope === selectedGroupId;
-  const allTransactions = useMemo(() => scoped ? transactions.filter((tx) => (tx.groupId ?? null) === selectedGroupId) : [], [scoped, selectedGroupId, transactions]);
+  const today = todayIn(groups.find((group) => group.id === selectedGroupId)?.timezone);
+  const validation = chartValidation(config);
+  // Only the chart's date range is downloaded; it reloads when the range or the totals change.
+  const range = useMemo(() => validation ? null : resolveChartRange(config, today), [config, today, validation]);
+  const rangeKey = range ? `${selectedGroupId ?? ""}|${range.from}|${range.to}` : null;
+  const [loaded, setLoaded] = useState<{ key: string; transactions: Transaction[]; error?: string } | null>(null);
+  useEffect(() => {
+    if (!rangeKey || dataScope !== selectedGroupId) return;
+    const [, from, to] = rangeKey.split("|");
+    const filters: Record<string, string> = {};
+    if (from) filters.dateFrom = from;
+    if (to) filters.dateTo = to;
+    let cancelled = false;
+    loadTransactions(filters)
+      .then((list) => { if (!cancelled) setLoaded({ key: rangeKey, transactions: list }); })
+      .catch((e) => {
+        if (!cancelled) setLoaded({ key: rangeKey, transactions: [], error: e instanceof Error ? e.message : "Failed to load transactions" });
+      });
+    return () => { cancelled = true; };
+  }, [dataScope, ledger, loadTransactions, rangeKey, selectedGroupId]);
+  const rangeError = loaded?.key === rangeKey ? loaded.error ?? null : null;
+  const scoped = dataScope === selectedGroupId && loaded != null && loaded.key === rangeKey && !loaded.error;
+  const allTransactions = useMemo(() => scoped && loaded ? loaded.transactions.filter((tx) => (tx.groupId ?? null) === selectedGroupId) : [], [loaded, scoped, selectedGroupId]);
   const counterparties = useMemo(() => {
     const options = new Map<string, string>();
     for (const transaction of allTransactions) {
@@ -134,8 +155,6 @@ function ChartBuilder({ initial, storageKey }: { initial: ChartConfig; storageKe
     }
     return [...options].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   }, [allTransactions]);
-  const today = todayIn(groups.find((group) => group.id === selectedGroupId)?.timezone);
-  const validation = chartValidation(config);
   const matching = useMemo(() => scoped && !validation
     ? filterChartTransactions(allTransactions, config, today) : [], [allTransactions, config, scoped, today, validation]);
   const currencies = useMemo(() => [...new Set(matching.map((tx) => tx.currency || currency))].sort(), [currency, matching]);
@@ -147,7 +166,6 @@ function ChartBuilder({ initial, storageKey }: { initial: ChartConfig; storageKe
     return buildChart(rows, config, firstDayOfWeek === "sunday");
   }, [config, currency, firstDayOfWeek, matching, needsCurrency, scoped, validation]);
   const date = (value: string) => formatDateWithPreference(value, dateFormat);
-  const range = validation ? null : resolveChartRange(config, today);
   const dateLabel = range?.from && range.to ? `${date(range.from)} – ${date(range.to)}` :
     range?.from ? `From ${date(range.from)}` : range?.to ? `Through ${date(range.to)}` : "All time";
 
@@ -256,7 +274,7 @@ function ChartBuilder({ initial, storageKey }: { initial: ChartConfig; storageKe
       </Card>
 
       {validation ? <p role="alert" className="rounded-lg border bg-card p-5 text-sm text-destructive">{validation}</p> :
-        error ? <div role="alert" className="space-y-2 rounded-lg border bg-card p-5 text-sm"><p>{error}</p><Button variant="outline" onClick={() => void refetch()}>Try again</Button></div> :
+        error || rangeError ? <div role="alert" className="space-y-2 rounded-lg border bg-card p-5 text-sm"><p>{error || rangeError}</p><Button variant="outline" onClick={() => void refetch()}>Try again</Button></div> :
         needsCurrency ? <p role="status" className="rounded-lg border bg-card p-5 text-sm">Choose a currency to calculate amounts. The matching transactions use {currencies.join(", ")}.</p> :
         chart ? <CustomChartPreview key={JSON.stringify([config.group, config.split])} config={config} chart={chart} currency={chartCurrency} dateLabel={dateLabel}
           onInspect={(label, transactions) => setInspection({ label, transactions })} /> :

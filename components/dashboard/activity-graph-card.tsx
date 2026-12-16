@@ -4,19 +4,20 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useBudget } from "@/lib/budget-store";
 import { useEffectiveCurrency } from "@/lib/use-effective-currency";
 import { formatCurrency } from "@/lib/format-currency";
-import { getCurrentMonthKey, getExpenseByCategory, getMonthKey } from "@/lib/budget-utils";
+import { getCurrentMonthKey } from "@/lib/budget-utils";
+import { ledgerExpenseByCategory } from "@/lib/ledger-types";
 
 export function ActivityGraphCard() {
-  const { transactions, getCategoryById } = useBudget();
+  const { ledger, getCategoryById } = useBudget();
   const currency = useEffectiveCurrency();
-  const currentMonth = getCurrentMonthKey();
-  const thisMonthTx = transactions.filter((t) => t.type === "expense" && getMonthKey(t.date) === currentMonth);
-  const categoryNames: Record<string, string> = {};
-  thisMonthTx.forEach((t) => {
-    const cat = getCategoryById(t.categoryId);
-    if (cat) categoryNames[t.categoryId] = cat.name;
-  });
-  const data = getExpenseByCategory(thisMonthTx, categoryNames).sort((a, b) => b.value - a.value);
+  const byName: Record<string, number> = {};
+  for (const [categoryId, value] of ledgerExpenseByCategory(ledger, getCurrentMonthKey())) {
+    const name = getCategoryById(categoryId)?.name ?? "Other";
+    byName[name] = (byName[name] ?? 0) + value;
+  }
+  const data = Object.entries(byName)
+    .map(([name, value]) => ({ name, value }))
+    .sort((a, b) => b.value - a.value);
 
   if (data.length === 0) {
     return (

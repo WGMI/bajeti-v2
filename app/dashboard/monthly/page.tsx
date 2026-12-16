@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -9,15 +9,9 @@ import { useBudget } from "@/lib/budget-store";
 import { useSettings } from "@/lib/settings-store";
 import { useEffectiveCurrency } from "@/lib/use-effective-currency";
 import { formatCurrency } from "@/lib/format-currency";
-import {
-  compareIsoDateStringsDesc,
-  formatDateWithPreference,
-} from "@/lib/format-date";
-import {
-  getMonthTotals,
-  getMonthKey,
-  getCurrentMonthKey,
-} from "@/lib/budget-utils";
+import { formatDateWithPreference } from "@/lib/format-date";
+import { getMonthTotals, getCurrentMonthKey } from "@/lib/budget-utils";
+import { ledgerTransactionCount } from "@/lib/ledger-types";
 import { getBudgetReport } from "@/lib/budget-plans";
 import type { Transaction } from "@/lib/budget-types";
 import { cn } from "@/lib/utils";
@@ -66,21 +60,22 @@ export default function MonthlyPage() {
     direction: "desc",
   });
   const {
-    transactions,
+    ledger,
     categories,
     budgetPlans,
     getCategoryById,
+    loadTransactions,
     loading,
     error,
     refetch,
   } = useBudget();
   const { dateFormat } = useSettings();
   const currency = useEffectiveCurrency();
-  const byMonth = useMemo(() => getMonthTotals(transactions), [transactions]);
+  const byMonth = useMemo(() => getMonthTotals(ledger), [ledger]);
   const currentMonth = getCurrentMonthKey();
   const budgetReport = useMemo(
-    () => getBudgetReport(budgetPlans, transactions, categories, currentMonth),
-    [budgetPlans, categories, currentMonth, transactions]
+    () => getBudgetReport(budgetPlans, ledger, categories, currentMonth),
+    [budgetPlans, categories, currentMonth, ledger]
   );
 
   const sortedMonths = useMemo(() => {
@@ -104,18 +99,25 @@ export default function MonthlyPage() {
     setSort((current) => nextSortState(current, column));
   };
 
-  const txByMonth = useMemo(() => {
-    const map: Record<string, Transaction[]> = {};
-    for (const tx of transactions) {
-      const key = getMonthKey(tx.date);
-      if (!map[key]) map[key] = [];
-      map[key].push(tx);
-    }
-    for (const key of Object.keys(map)) {
-      map[key].sort((a, b) => compareIsoDateStringsDesc(a.date, b.date));
-    }
-    return map;
-  }, [transactions]);
+  // The list view previews the latest three transactions of each month; counts come from the totals.
+  const [previews, setPreviews] = useState<Record<string, Transaction[]>>({});
+  useEffect(() => {
+    if (viewMode !== "list") return;
+    let cancelled = false;
+    loadTransactions({ perMonth: "3" })
+      .then((list) => {
+        if (cancelled) return;
+        const grouped: Record<string, Transaction[]> = {};
+        for (const tx of list) (grouped[tx.date.slice(0, 7)] ??= []).push(tx);
+        setPreviews(grouped);
+      })
+      .catch(() => {
+        // Previews are optional; month totals still show.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [byMonth, loadTransactions, viewMode]);
 
   if (loading) {
     return (
@@ -430,13 +432,13 @@ export default function MonthlyPage() {
                             </p>
                           </div>
                         </div>
-                        {(txByMonth[key] ?? []).length > 0 && (
+                        {ledgerTransactionCount(ledger, key) > 0 && (
                           <div>
                             <p className="text-sm font-medium text-muted-foreground mb-2">
-                              Transactions ({(txByMonth[key] ?? []).length})
+                              Transactions ({ledgerTransactionCount(ledger, key)})
                             </p>
                             <ul className="min-w-0 space-y-2">
-                              {(txByMonth[key] ?? []).slice(0, 3).map((tx) => {
+                              {(previews[key] ?? []).map((tx) => {
                                 const cat = getCategoryById(tx.categoryId);
                                 const isIncome = tx.type === "income";
                                 const isTransfer = tx.type === "transfer";
@@ -484,9 +486,9 @@ export default function MonthlyPage() {
                                 );
                               })}
                             </ul>
-                            {(txByMonth[key] ?? []).length > 3 && (
+                            {ledgerTransactionCount(ledger, key) > 3 && (
                               <p className="text-xs text-muted-foreground mt-2">
-                                + {(txByMonth[key] ?? []).length - 3} more — click to view all
+                                + {ledgerTransactionCount(ledger, key) - 3} more — click to view all
                               </p>
                             )}
                           </div>

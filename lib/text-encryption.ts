@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "crypt
 const PREFIX = "bajeti:enc:v1";
 const KEY_ENV = "BAJETI_TEXT_ENCRYPTION_KEY";
 
-type TextField = "notes" | "sms_message";
+type TextField = "notes" | "sms_message" | "ledger_month";
 export type NumericField =
   | "amount"
   | "transaction_charges"

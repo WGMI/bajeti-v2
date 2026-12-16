@@ -2,8 +2,11 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Account, BajetiGroupScope, BudgetPlan, Category, Transaction } from "./budget-types";
+import type { LedgerMonth } from "./ledger-types";
 
 const API = "/api";
+/** The store keeps only the latest transactions; totals come from the monthly ledger. */
+const RECENT_LIMIT = 20;
 
 async function fetchJson<T>(
   url: string,
@@ -32,7 +35,10 @@ interface BudgetState {
   selectedGroupId: string | null;
   dataScope: string | null | undefined;
   categories: Category[];
+  /** The latest transactions only (newest first), not the full history. */
   transactions: Transaction[];
+  /** Monthly totals for the selected scope, oldest month first. */
+  ledger: LedgerMonth[];
   budgetPlans: BudgetPlan[];
   loading: boolean;
   error: string | null;
@@ -72,6 +78,10 @@ interface BudgetActions {
   upsertBudgetPlan: (plan: Omit<BudgetPlan, "id">) => Promise<BudgetPlan>;
   deleteBudgetPlan: (id: string) => Promise<void>;
   refetch: () => Promise<void>;
+  /** Reloads monthly totals and account balances after a change. */
+  refreshTotals: () => Promise<void>;
+  /** Transactions matching the filters for the selected scope; without `limit`, every match. */
+  loadTransactions: (filters: Record<string, string>) => Promise<Transaction[]>;
   setSelectedGroupId: (groupId: string | null) => void;
 }
 
@@ -88,6 +98,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   const selectedGroup = useRef<string | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [ledger, setLedger] = useState<LedgerMonth[]>([]);
   const [budgetPlans, setBudgetPlans] = useState<BudgetPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -115,16 +126,17 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     setLoading(true);
     setError(null);
     try {
-      const [groupRes, accts, cats, txRes, budgets] = await Promise.all([
+      const [groupRes, accts, cats, txRes, budgets, ledgerRes] = await Promise.all([
         fetchJson<{ groups: BajetiGroupScope[] }>(`${API}/groups`),
         fetchJson<Account[]>(`${API}/accounts`, undefined, selectedGroupId),
         fetchJson<Category[]>(`${API}/categories`, undefined, selectedGroupId),
         fetchJson<{ transactions: Transaction[]; nextCursor: string | null }>(
-          `${API}/transactions`,
+          `${API}/transactions?limit=${RECENT_LIMIT}`,
           undefined,
           selectedGroupId
         ),
         fetchJson<BudgetPlan[]>(`${API}/budgets`, undefined, selectedGroupId),
+        fetchJson<{ months: LedgerMonth[] }>(`${API}/ledger`, undefined, selectedGroupId),
       ]);
       if (version !== requestVersion.current) return;
       setGroups(groupRes.groups);
@@ -135,6 +147,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       setAccounts(accts);
       setCategories(cats);
       setTransactions(txRes.transactions);
+      setLedger(ledgerRes.months);
       setBudgetPlans(budgets);
       setDataScope(selectedGroupId);
     } catch (e) {
@@ -143,6 +156,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       setAccounts([]);
       setCategories([]);
       setTransactions([]);
+      setLedger([]);
       setBudgetPlans([]);
       setDataScope(undefined);
     } finally {
@@ -153,6 +167,31 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  const refreshTotals = useCallback(async () => {
+    const scope = selectedGroupId;
+    try {
+      const [ledgerRes, accts] = await Promise.all([
+        fetchJson<{ months: LedgerMonth[] }>(`${API}/ledger`, undefined, scope),
+        fetchJson<Account[]>(`${API}/accounts`, undefined, scope),
+      ]);
+      if (selectedGroup.current !== scope) return;
+      setLedger(ledgerRes.months);
+      setAccounts(accts);
+    } catch {
+      // Totals refresh again on the next change or page load.
+    }
+  }, [selectedGroupId]);
+
+  const loadTransactions = useCallback(async (filters: Record<string, string>) => {
+    const query = new URLSearchParams(filters).toString();
+    const res = await fetchJson<{ transactions: Transaction[] }>(
+      `${API}/transactions${query ? `?${query}` : ""}`,
+      undefined,
+      selectedGroupId
+    );
+    return res.transactions;
+  }, [selectedGroupId]);
 
   const addTransaction = useCallback(
     async (tx: Parameters<BudgetActions["addTransaction"]>[0]) => {
@@ -166,7 +205,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       );
       if (created.transferGroupId) {
         const txRes = await fetchJson<{ transactions: Transaction[] }>(
-          `${API}/transactions`,
+          `${API}/transactions?limit=${RECENT_LIMIT}`,
           undefined,
           selectedGroupId
         );
@@ -176,9 +215,10 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
           prev.some((t) => t.id === created.id) ? prev : [created, ...prev]
         );
       }
+      void refreshTotals();
       return created;
     },
-    [selectedGroupId]
+    [refreshTotals, selectedGroupId]
   );
 
   const updateTransaction = useCallback(
@@ -194,9 +234,10 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       setTransactions((prev) =>
         prev.map((t) => (t.id === id ? updated : t))
       );
+      void refreshTotals();
       return updated;
     },
-    [selectedGroupId]
+    [refreshTotals, selectedGroupId]
   );
 
   const deleteTransaction = useCallback(async (id: string) => {
@@ -207,7 +248,8 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     );
     const ids = new Set(res.deletedIds ?? [id]);
     setTransactions((prev) => prev.filter((t) => !ids.has(t.id)));
-  }, [selectedGroupId]);
+    void refreshTotals();
+  }, [refreshTotals, selectedGroupId]);
 
   const addAccount = useCallback(async (name: string) => {
     const created = await fetchJson<Account>(
@@ -291,9 +333,10 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       } else {
         setTransactions((prev) => prev.filter((t) => t.categoryId !== id));
         setBudgetPlans((prev) => prev.filter((plan) => plan.categoryId !== id));
+        void refreshTotals();
       }
     },
-    [fetchData, selectedGroupId]
+    [fetchData, refreshTotals, selectedGroupId]
   );
 
   const getCategoryById = useCallback(
@@ -344,6 +387,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       dataScope,
       categories,
       transactions,
+      ledger,
       budgetPlans,
       loading,
       error,
@@ -362,6 +406,8 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       getAccountById,
       getDefaultAccount,
       refetch: fetchData,
+      refreshTotals,
+      loadTransactions,
       setSelectedGroupId,
     }),
     [
@@ -371,6 +417,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       dataScope,
       categories,
       transactions,
+      ledger,
       budgetPlans,
       loading,
       error,
@@ -389,6 +436,8 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       getAccountById,
       getDefaultAccount,
       fetchData,
+      refreshTotals,
+      loadTransactions,
       setSelectedGroupId,
     ]
   );
