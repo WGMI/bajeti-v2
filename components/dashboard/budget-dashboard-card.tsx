@@ -40,7 +40,7 @@ function writeSentNotifications(sent: Set<string>) {
 }
 
 export function BudgetDashboardCard() {
-  const { budgetPlans, categories, transactions } = useBudget();
+  const { budgetPlans, categories, ledger } = useBudget();
   const currency = useEffectiveCurrency();
   const [notificationPermission, setNotificationPermission] = useState<
     NotificationPermission | "unsupported"
@@ -52,12 +52,12 @@ export function BudgetDashboardCard() {
   const month = getCurrentMonthKey();
 
   const overall = useMemo(
-    () => getOverallBudgetUsage(budgetPlans, transactions, categories, month),
-    [budgetPlans, categories, month, transactions]
+    () => getOverallBudgetUsage(budgetPlans, ledger, categories, month),
+    [budgetPlans, categories, month, ledger]
   );
   const categoryUsages = useMemo(
-    () => getCategoryBudgetUsages(budgetPlans, transactions, categories, month),
-    [budgetPlans, categories, month, transactions]
+    () => getCategoryBudgetUsages(budgetPlans, ledger, categories, month),
+    [budgetPlans, categories, month, ledger]
   );
   const notificationUsages = useMemo(
     () => [overall, ...categoryUsages].filter(Boolean),

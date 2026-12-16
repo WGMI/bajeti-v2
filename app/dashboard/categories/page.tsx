@@ -1,5 +1,6 @@
 "use client";
 
+import { ledgerCategoryCounts } from "@/lib/ledger-types";
 import { Suspense, useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,7 +26,7 @@ type CategorySortColumn = "name";
 function CategoriesPageContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { categories, transactions, deleteCategory, loading, error, refetch } =
+  const { categories, ledger, deleteCategory, loading, error, refetch } =
     useBudget();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingCat, setEditingCat] = useState<Category | null>(null);
@@ -65,13 +66,15 @@ function CategoriesPageContent() {
     );
   }
 
+  const categoryCounts = ledgerCategoryCounts(ledger);
+
   const openEdit = (cat: Category) => {
     setEditingCat(cat);
     setDialogOpen(true);
   };
 
   const handleDeleteClick = (cat: Category) => {
-    const count = transactions.filter((t) => t.categoryId === cat.id).length;
+    const count = categoryCounts.get(cat.id) ?? 0;
     if (count > 0) {
       setCategoryToDelete(cat);
       setDeleteDialogOpen(true);
@@ -292,8 +295,7 @@ function CategoriesPageContent() {
         category={categoryToDelete}
         transactionCount={
           categoryToDelete
-            ? transactions.filter((t) => t.categoryId === categoryToDelete.id)
-                .length
+            ? categoryCounts.get(categoryToDelete.id) ?? 0
             : 0
         }
         otherCategoriesSameType={

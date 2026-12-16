@@ -6,24 +6,12 @@ import { useBudget } from "@/lib/budget-store";
 import { useEffectiveCurrency } from "@/lib/use-effective-currency";
 import { formatCurrency } from "@/lib/format-currency";
 import { getCurrentMonthSummary } from "@/lib/budget-utils";
+import { ledgerAllTime } from "@/lib/ledger-types";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 
 const INCOME_COLOR = "var(--success)";
 const EXPENSE_COLOR = "var(--destructive)";
 const EMPTY_COLOR = "rgba(0, 0, 0, 0.08)";
-
-function getAllTimeSummary(
-  transactions: { type: string; amount: number }[]
-): { income: number; expenses: number } {
-  let income = 0;
-  let expenses = 0;
-  for (const tx of transactions) {
-    const abs = Math.abs(tx.amount);
-    if (tx.type === "income") income += abs;
-    else expenses += abs;
-  }
-  return { income, expenses };
-}
 
 const EMPTY_PIE_DATA = [{ name: "No data", value: 1, fill: EMPTY_COLOR }];
 
@@ -94,10 +82,11 @@ function PieSection({
 }
 
 export function EarningSummaryCard() {
-  const { transactions } = useBudget();
+  const { ledger } = useBudget();
   const currency = useEffectiveCurrency();
-  const monthSummary = getCurrentMonthSummary(transactions);
-  const allTimeSummary = getAllTimeSummary(transactions);
+  const monthSummary = getCurrentMonthSummary(ledger);
+  // Transfers move money between your own accounts, so they are not counted as expenses.
+  const allTimeSummary = ledgerAllTime(ledger);
   const { dateFrom, dateTo } = getCurrentMonthDateRange();
   const thisMonthHref = `/dashboard/transactions?dateFrom=${dateFrom}&dateTo=${dateTo}`;
 

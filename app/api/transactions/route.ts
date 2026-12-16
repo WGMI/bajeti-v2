@@ -12,6 +12,7 @@ import { parseAmountForStorage, parseChargesForStorage } from "@/lib/transaction
 import { getBajetiScope, requireBajetiPermission } from "@/lib/bajeti-scope";
 import { resolveAccountId } from "@/lib/accounts";
 import { createTransferPair } from "@/lib/transfers";
+import { ledgerRangeTotals } from "@/lib/ledger";
 import {
   insertTransactionAttachments,
   parseAttachmentInputs,
@@ -28,6 +29,8 @@ function sha256(input: string): string {
 }
 
 const DEFAULT_LIMIT = 20;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_LIMIT = 100;
 
 async function hydrateAddedByNames(rows: TransactionRow[], groupId: string | null) {
@@ -200,9 +203,33 @@ export async function GET(request: Request) {
     const cursorParts = cursor?.split("|");
     const cursorDate = cursorParts?.[0];
     const cursorId = cursorParts?.[1];
-    if (cursor && (!cursorDate || !cursorId)) {
+    if (cursor && (!cursorDate || !cursorId || !ISO_DATE.test(cursorDate) || !UUID.test(cursorId))) {
       return NextResponse.json({ error: "Invalid cursor" }, { status: 400 });
     }
+    if ((dateFrom && !ISO_DATE.test(dateFrom)) || (dateTo && !ISO_DATE.test(dateTo)) || (accountFilter && !UUID.test(accountFilter))) {
+      return NextResponse.json({ error: "Invalid filter" }, { status: 400 });
+    }
+    // `perMonth=N` returns the latest N transactions of every month in one request.
+    const perMonthRaw = Number.parseInt(searchParams.get("perMonth") ?? "", 10);
+    const perMonth = Number.isFinite(perMonthRaw) ? Math.max(1, Math.min(perMonthRaw, 10)) : null;
+    const scopeCond = scope.groupId
+      ? sql`t.group_id = ${scope.groupId}`
+      : sql`t.user_id = ${userId} AND t.group_id IS NULL`;
+    // Without a search, paging happens in SQL so only the requested rows leave the database.
+    // Search matches decrypted notes and SMS text, so it still reads every filtered row.
+    const sqlPaging = !search && usePagination && !perMonth;
+    const cursorCond = sqlPaging && cursorDate && cursorId
+      ? sql`(t.date < ${cursorDate}::date OR (t.date = ${cursorDate}::date AND t.id < ${cursorId}::uuid))`
+      : sql`true`;
+    const perMonthCond = perMonth
+      ? sql`t.id IN (SELECT id FROM (
+          SELECT x.id, row_number() OVER (PARTITION BY date_trunc('month', x.date) ORDER BY x.date DESC, x.id DESC) AS rn
+          FROM transactions x
+          WHERE ${scope.groupId ? sql`x.group_id = ${scope.groupId}` : sql`x.user_id = ${userId} AND x.group_id IS NULL`}
+            AND ${dateFrom ? sql`x.date >= ${dateFrom}::date` : sql`true`}
+            AND ${dateTo ? sql`x.date <= ${dateTo}::date` : sql`true`}
+        ) ranked WHERE rn <= ${perMonth})`
+      : sql`true`;
 
     const rows = (await sql`
       SELECT
@@ -247,14 +274,11 @@ export async function GET(request: Request) {
         FROM transaction_attachments ta
         WHERE ta.transaction_id = t.id
       ) att ON true
-      WHERE ${
-        scope.groupId
-          ? sql`t.group_id = ${scope.groupId}`
-          : sql`t.user_id = ${userId} AND t.group_id IS NULL`
-      }
+      WHERE ${scopeCond}
         AND ${tTypeCond} AND ${tDateFromCond} AND ${tDateToCond}
-        AND ${accountCond}
+        AND ${accountCond} AND ${cursorCond} AND ${perMonthCond}
       ORDER BY t.date DESC, t.id DESC
+      ${sqlPaging ? sql`LIMIT ${limit}` : sql``}
     `) as TransactionRow[];
 
     const hydratedRows = await hydrateAddedByNames(rows, scope.groupId);
@@ -270,20 +294,28 @@ export async function GET(request: Request) {
           ].some((value) => value?.toLocaleLowerCase().includes(normalizedSearch))
         )
       : allTransactions;
-    const totalIncome = matchingTransactions.reduce(
-      (sum, transaction) =>
-        transaction.type === "income" ? sum + Math.abs(transaction.amount) : sum,
-      0
-    );
-    const totalExpense = matchingTransactions.reduce(
-      (sum, transaction) =>
-        transaction.type === "expense"
-          ? sum + Math.abs(transaction.amount) + transaction.transactionCharges
-          : sum,
-      0
-    );
+    const sumRows = () => ({
+      totalIncome: matchingTransactions.reduce(
+        (sum, transaction) =>
+          transaction.type === "income" ? sum + Math.abs(transaction.amount) : sum,
+        0
+      ),
+      totalExpense: matchingTransactions.reduce(
+        (sum, transaction) =>
+          transaction.type === "expense"
+            ? sum + Math.abs(transaction.amount) + transaction.transactionCharges
+            : sum,
+        0
+      ),
+    });
+    // Totals cover every match, not just this page: from the monthly ledger when paging in SQL.
+    const { totalIncome, totalExpense } = sqlPaging
+      ? await ledgerRangeTotals(userId, scope.groupId, { type: validType, accountId: accountFilter, dateFrom, dateTo })
+      : perMonth
+        ? { totalIncome: 0, totalExpense: 0 }
+        : sumRows();
     const afterCursor =
-      cursorDate && cursorId
+      !sqlPaging && cursorDate && cursorId
         ? matchingTransactions.filter(
             (transaction) =>
               transaction.date < cursorDate ||

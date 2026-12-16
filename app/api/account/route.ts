@@ -25,6 +25,9 @@ export async function DELETE() {
       tx`DELETE FROM groups WHERE owner_user_id = ${userId}`,
       tx`DELETE FROM user_mobile_settings WHERE user_id = ${userId}`,
       tx`DELETE FROM user_settings WHERE user_id = ${userId}`,
+      // Totals for this user and for groups that no longer exist (deleting transactions above re-marks them).
+      tx`DELETE FROM ledger_months WHERE scope_key = ${`u:${userId}`}
+        OR (scope_key LIKE 'g:%' AND NOT EXISTS (SELECT 1 FROM groups g WHERE 'g:' || g.id::text = ledger_months.scope_key))`,
     ]);
 
     const client = await clerkClient();

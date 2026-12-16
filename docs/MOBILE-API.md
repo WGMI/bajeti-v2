@@ -54,11 +54,11 @@ Returns current-month, all-time, trend, and expense-by-category aggregates in on
 
 - `month` (optional): `YYYY-MM`, defaults to current month.
 - `trendMonths` (optional): number of months in trend window (1-24), defaults to `6`.
-- `allTime` (optional): `1` to include all-time totals. Off by default because it reads every transaction; when off, `allTime` is `null` and only the trend window is read.
+- `allTime` (ignored): all-time totals are always returned. Totals come from encrypted monthly ledger rows (`ledger_months`), recomputed only for months whose transactions changed, so no transaction rows are read per request.
 
 #### Example request
 
-`GET /api/summary?month=2026-03&trendMonths=6&allTime=1`
+`GET /api/summary?month=2026-03&trendMonths=6`
 
 #### Response shape
 

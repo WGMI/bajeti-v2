@@ -18,9 +18,9 @@ const INCOME_COLOR = "var(--success)";
 const EXPENSE_COLOR = "var(--destructive)";
 
 export function PaymentStatisticsCard() {
-  const { transactions } = useBudget();
+  const { ledger } = useBudget();
   const currency = useEffectiveCurrency();
-  const data = getSpendingOverTime(transactions);
+  const data = getSpendingOverTime(ledger);
 
   return (
     <Card className="shadow-sm">

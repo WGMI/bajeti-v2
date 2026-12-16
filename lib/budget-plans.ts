@@ -1,5 +1,6 @@
-import type { BudgetPlan, Category, Transaction } from "./budget-types";
-import { getCurrentMonthKey, getMonthKey } from "./budget-utils";
+import type { BudgetPlan, Category } from "./budget-types";
+import { getCurrentMonthKey } from "./budget-utils";
+import { ledgerExpenseTotal, type LedgerMonth } from "./ledger-types";
 
 export const BUDGET_THRESHOLDS = [50, 75, 90, 100] as const;
 
@@ -22,27 +23,6 @@ export function createBudgetId(type: BudgetPlan["type"], month: string, category
   return [type, month, categoryId ?? "all"].join(":");
 }
 
-export function getMonthExpenseTransactions(transactions: Transaction[], month = getCurrentMonthKey()) {
-  return transactions.filter((tx) => tx.type === "expense" && getMonthKey(tx.date) === month);
-}
-
-export function getCategoryExpenseTotal(
-  transactions: Transaction[],
-  categoryId: string,
-  month = getCurrentMonthKey()
-) {
-  return getMonthExpenseTransactions(transactions, month)
-    .filter((tx) => tx.categoryId === categoryId)
-    .reduce((sum, tx) => sum + Math.abs(tx.amount), 0);
-}
-
-export function getOverallExpenseTotal(transactions: Transaction[], month = getCurrentMonthKey()) {
-  return getMonthExpenseTransactions(transactions, month).reduce(
-    (sum, tx) => sum + Math.abs(tx.amount),
-    0
-  );
-}
-
 export function getBudgetStatus(percentUsed: number): BudgetUsage["status"] {
   if (percentUsed >= 100) return "over";
   if (percentUsed >= 90) return "danger";
@@ -52,7 +32,7 @@ export function getBudgetStatus(percentUsed: number): BudgetUsage["status"] {
 
 export function getBudgetUsages(
   plans: BudgetPlan[],
-  transactions: Transaction[],
+  ledger: LedgerMonth[],
   categories: Category[],
   month = getCurrentMonthKey()
 ): BudgetUsage[] {
@@ -62,9 +42,9 @@ export function getBudgetUsages(
     .map((plan) => {
       const spent =
         plan.type === "overall"
-          ? getOverallExpenseTotal(transactions, month)
+          ? ledgerExpenseTotal(ledger, month)
           : plan.categoryId
-            ? getCategoryExpenseTotal(transactions, plan.categoryId, month)
+            ? ledgerExpenseTotal(ledger, month, plan.categoryId)
             : 0;
       const percentUsed = plan.amount > 0 ? (spent / plan.amount) * 100 : 0;
       const label =
@@ -85,33 +65,33 @@ export function getBudgetUsages(
 
 export function getOverallBudgetUsage(
   plans: BudgetPlan[],
-  transactions: Transaction[],
+  ledger: LedgerMonth[],
   categories: Category[],
   month = getCurrentMonthKey()
 ) {
-  return getBudgetUsages(plans, transactions, categories, month).find(
+  return getBudgetUsages(plans, ledger, categories, month).find(
     (usage) => usage.plan.type === "overall"
   );
 }
 
 export function getCategoryBudgetUsages(
   plans: BudgetPlan[],
-  transactions: Transaction[],
+  ledger: LedgerMonth[],
   categories: Category[],
   month = getCurrentMonthKey()
 ) {
-  return getBudgetUsages(plans, transactions, categories, month)
+  return getBudgetUsages(plans, ledger, categories, month)
     .filter((usage) => usage.plan.type === "category")
     .sort((a, b) => b.percentUsed - a.percentUsed);
 }
 
 export function getBudgetReport(
   plans: BudgetPlan[],
-  transactions: Transaction[],
+  ledger: LedgerMonth[],
   categories: Category[],
   month: string
 ) {
-  const usages = getBudgetUsages(plans, transactions, categories, month);
+  const usages = getBudgetUsages(plans, ledger, categories, month);
   const categoryLines = usages
     .filter((usage) => usage.plan.type === "category")
     .map<BudgetReportLine>((usage) => ({

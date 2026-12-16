@@ -1,4 +1,5 @@
 import type { Transaction } from "./budget-types";
+import { ledgerMonthTotals, type LedgerMonth } from "./ledger-types";
 
 export function getMonthKey(date: string) {
   return date.slice(0, 7);
@@ -8,28 +9,14 @@ export function getCurrentMonthKey() {
   return new Date().toISOString().slice(0, 7);
 }
 
-export function getMonthTotals(transactions: Transaction[]) {
-  const byMonth: Record<
-    string,
-    { income: number; expenses: number; balance: number }
-  > = {};
-  for (const tx of transactions) {
-    const key = getMonthKey(tx.date);
-    if (!byMonth[key]) byMonth[key] = { income: 0, expenses: 0, balance: 0 };
-    if (tx.type === "income") {
-      byMonth[key].income += Math.abs(tx.amount);
-      byMonth[key].balance += Math.abs(tx.amount);
-    } else if (tx.type === "expense") {
-      byMonth[key].expenses += Math.abs(tx.amount);
-      byMonth[key].balance -= Math.abs(tx.amount);
-    }
-  }
-  return byMonth;
+/** Income and expense principal per month (fees and transfers excluded). */
+export function getMonthTotals(ledger: LedgerMonth[]) {
+  return ledgerMonthTotals(ledger);
 }
 
-export function getCurrentMonthSummary(transactions: Transaction[]) {
+export function getCurrentMonthSummary(ledger: LedgerMonth[]) {
   const key = getCurrentMonthKey();
-  const byMonth = getMonthTotals(transactions);
+  const byMonth = getMonthTotals(ledger);
   return byMonth[key] ?? { income: 0, expenses: 0, balance: 0 };
 }
 
@@ -48,7 +35,7 @@ export function getExpenseByCategory(
 }
 
 export function getSpendingOverTime(
-  transactions: Transaction[],
+  ledger: LedgerMonth[],
   monthsBack = 6
 ) {
   const end = new Date();
@@ -58,7 +45,7 @@ export function getSpendingOverTime(
     const d = new Date(end.getFullYear(), end.getMonth() - i, 1);
     monthKeys.push(d.toISOString().slice(0, 7));
   }
-  const byMonth = getMonthTotals(transactions);
+  const byMonth = getMonthTotals(ledger);
   for (const key of monthKeys) {
     const t = byMonth[key] ?? { income: 0, expenses: 0, balance: 0 };
     const [y, m] = key.split("-");
