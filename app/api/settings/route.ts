@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { sql } from "@/lib/db";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 const CURRENCY_CODES = [
   "USD",
@@ -70,6 +72,7 @@ export async function GET() {
     }
     return NextResponse.json(rowToSettings(rows[0] as SettingsRow));
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("GET /api/settings");
     console.error(e);
     return NextResponse.json(
       { error: "Failed to fetch settings" },
@@ -165,6 +168,7 @@ export async function PATCH(request: Request) {
       })
     );
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("PATCH /api/settings");
     console.error(e);
     return NextResponse.json(
       { error: "Failed to update settings" },

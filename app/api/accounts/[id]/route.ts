@@ -3,6 +3,8 @@ import { auth } from "@clerk/nextjs/server";
 import { sql } from "@/lib/db";
 import { ensureDefaultAccount, rowToAccount } from "@/lib/accounts";
 import { requireBajetiPermission } from "@/lib/bajeti-scope";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 export async function PATCH(
   request: Request,
@@ -53,6 +55,7 @@ export async function PATCH(
     }
     return NextResponse.json(rowToAccount(row));
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("PATCH /api/accounts/[id]");
     console.error(e);
     if (e instanceof Error && e.message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -109,6 +112,7 @@ export async function DELETE(
     `;
     return NextResponse.json({ ok: true });
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("DELETE /api/accounts/[id]");
     console.error(e);
     if (e instanceof Error && e.message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });

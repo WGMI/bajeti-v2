@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { sql } from "@/lib/db";
 import { addGroupAuditEvent } from "@/lib/groups";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 type EmailInviteRow = {
   id: string;
@@ -71,6 +73,7 @@ export async function GET(
       timezone: group.timezone,
     });
   } catch (error) {
+    if (isDbUnavailableError(error)) return apiDbUnavailable("GET /api/group-invites/[token]");
     console.error(error);
     return NextResponse.json({ error: "Failed to fetch invite" }, { status: 500 });
   }
@@ -152,6 +155,7 @@ export async function POST(
     });
     return NextResponse.json({ ok: true, groupId: group.id });
   } catch (error) {
+    if (isDbUnavailableError(error)) return apiDbUnavailable("POST /api/group-invites/[token]");
     console.error(error);
     return NextResponse.json({ error: "Failed to accept invite" }, { status: 500 });
   }

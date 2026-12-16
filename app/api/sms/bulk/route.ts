@@ -1,5 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
-import { apiJson } from "@/lib/api-response";
+import { apiJson, apiDbUnavailable, withDbFallback } from "@/lib/api-response";
 import { sql } from "@/lib/db";
 import { parseSMS, smsParseResultForApi } from "@/lib/sms-parser";
 import { candidateCounterpartyRuleKeys } from "@/lib/sms-parser";
@@ -15,6 +15,7 @@ import { resolveAccountId } from "@/lib/accounts";
 import { insertSmsTransaction } from "@/lib/sms-transaction-insert";
 import { keyedFingerprint } from "@/lib/text-encryption";
 import { captureRouteError, captureRouteMessage } from "@/lib/monitoring";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 type CategoryRow = { id: string; name: string; type: string };
 function sha256(input: string): string {
@@ -106,7 +107,7 @@ async function resolveEffectiveTransactionType(
   return ruleRows.length > 0 ? "transfer" : baseType;
 }
 
-export async function GET() {
+async function handleGET() {
   return apiJson({ error: "Method not allowed" }, { status: 405 });
 }
 
@@ -346,6 +347,8 @@ export async function POST(request: Request) {
           transaction: created,
         });
       } catch (e) {
+        // An outage fails the whole batch with 503; saved items are safe to resend (idempotency keys).
+        if (isDbUnavailableError(e)) throw e;
         captureRouteError(e, "POST /api/sms/bulk", {
           feature: "sms_bulk_item",
           itemIndex: i,
@@ -384,9 +387,11 @@ export async function POST(request: Request) {
 
     return apiJson({ summary, results });
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("POST /api/sms/bulk");
     console.error("[POST /api/sms/bulk]", e);
     captureRouteError(e, "POST /api/sms/bulk", { feature: "sms_bulk_import" });
     return apiJson({ error: "Failed to process bulk SMS" }, { status: 500 });
   }
 }
 
+export const GET = withDbFallback("GET /api/sms/bulk", handleGET);

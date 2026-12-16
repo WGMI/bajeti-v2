@@ -4,10 +4,12 @@ import { sql } from "@/lib/db";
 import { encryptText, keyedFingerprint } from "@/lib/text-encryption";
 import { inspectPendingMessages, smsConfirmationKey } from "@/lib/sms-inbox";
 import { pendingSmsTotal } from "@/lib/pending-sms-total";
+import { apiDbUnavailable, withDbFallback } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 export const maxDuration = 60;
 
-export async function GET(request: Request) {
+async function handleGET(request: Request) {
   const { userId } = await auth();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const url = new URL(request.url);
@@ -19,12 +21,13 @@ export async function GET(request: Request) {
     const lastUploadedAt = devices[0]?.latest as string | null;
     const summary = { ...pendingSmsTotal(messages, month, lastUploadedAt ?? null), savedBalance };
     return NextResponse.json({ messages: url.searchParams.get("summary") === "1" ? [] : messages, summary }, { headers: { "Cache-Control": "no-store" } });
-  } catch {
+  } catch (error) {
+    if (isDbUnavailableError(error)) return apiDbUnavailable("GET /api/sms/inbox");
     return NextResponse.json({ error: "Messages are temporarily unavailable" }, { status: 500 });
   }
 }
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const { userId } = await auth();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
@@ -53,7 +56,12 @@ export async function POST(request: Request) {
     await sql`INSERT INTO sms_inbox_devices (user_id, device_id) VALUES (${userId}, ${body.deviceId})
       ON CONFLICT (user_id, device_id) DO UPDATE SET last_uploaded_at = now()`;
     return NextResponse.json({ ok: true, accepted: body.messages.length, receipts });
-  } catch {
+  } catch (error) {
+    if (isDbUnavailableError(error)) return apiDbUnavailable("POST /api/sms/inbox");
     return NextResponse.json({ error: "Could not upload messages; retry is safe" }, { status: 500 });
   }
 }
+
+export const GET = withDbFallback("GET /api/sms/inbox", handleGET);
+
+export const POST = withDbFallback("POST /api/sms/inbox", handlePOST);

@@ -3,6 +3,8 @@ import { auth } from "@clerk/nextjs/server";
 import { sql } from "@/lib/db";
 import { uploadToCloudinary } from "@/lib/cloudinary";
 import { addGroupAuditEvent, requireGroupPermission } from "@/lib/groups";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -38,7 +40,8 @@ export async function POST(request: Request) {
     if (tx.group_id) {
       try {
         await requireGroupPermission(userId, tx.group_id, "edit_transactions");
-      } catch {
+      } catch (error) {
+        if (isDbUnavailableError(error)) throw error;
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
     } else if (tx.user_id !== userId) {
@@ -92,6 +95,7 @@ export async function POST(request: Request) {
     }
     return NextResponse.json(attachment);
   } catch (error) {
+    if (isDbUnavailableError(error)) return apiDbUnavailable("POST /api/attachments/upload");
     console.error(error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Failed to upload attachment" },

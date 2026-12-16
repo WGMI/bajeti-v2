@@ -7,6 +7,8 @@ import {
   rowToBudgetPlan,
   type BudgetPlanRow,
 } from "@/lib/budget-plan-api";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 function parseAmount(value: unknown) {
   const amount = Number(value);
@@ -35,6 +37,7 @@ export async function GET(request: Request) {
     `;
     return NextResponse.json((rows as BudgetPlanRow[]).map(rowToBudgetPlan));
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("GET /api/budgets");
     console.error(e);
     return NextResponse.json({ error: "Failed to fetch budgets" }, { status: 500 });
   }
@@ -107,6 +110,7 @@ export async function POST(request: Request) {
     `;
     return NextResponse.json(rowToBudgetPlan(rows[0] as BudgetPlanRow));
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("POST /api/budgets");
     console.error(e);
     if (e instanceof Error && e.message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });

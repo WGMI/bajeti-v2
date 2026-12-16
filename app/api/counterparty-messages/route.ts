@@ -11,6 +11,8 @@ import {
   decryptText,
 } from "@/lib/text-encryption";
 import type { CategoryType } from "@/lib/budget-types";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 const MAX_SCAN = 400;
 const MAX_RETURN = 5;
@@ -91,6 +93,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({ messages });
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("GET /api/counterparty-messages");
     console.error("[GET /api/counterparty-messages]", e);
     return NextResponse.json({ error: "Failed to load messages" }, { status: 500 });
   }

@@ -11,6 +11,8 @@ import {
   type AssistantQueryIntent,
 } from "@/lib/assistant-query";
 import { captureRouteError, captureRouteMessage } from "@/lib/monitoring";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 type CategoryRow = {
   id: string;
@@ -602,6 +604,7 @@ export async function POST(request: Request) {
       source: openAiIntent ? "openai" : "fallback",
     });
   } catch (error) {
+    if (isDbUnavailableError(error)) return apiDbUnavailable("POST /api/assistant/query");
     console.error(error);
     captureRouteError(error, "POST /api/assistant/query", { feature: "assistant_query" });
     return NextResponse.json({ error: "Assistant could not answer that yet." }, { status: 500 });

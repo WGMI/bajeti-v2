@@ -8,6 +8,8 @@ import {
 } from "@/lib/bajeti-scope";
 import { DEFAULT_CATEGORIES } from "@/lib/budget-types";
 import type { CategoryType } from "@/lib/budget-types";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 type CategoryRow = { id: string; name: string; type: string; is_default: boolean };
 
@@ -58,6 +60,7 @@ export async function GET(request: Request) {
     }
     return NextResponse.json((rows as CategoryRow[]).map(rowToCategory));
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("GET /api/categories");
     console.error(e);
     return NextResponse.json({ error: "Failed to fetch categories" }, { status: 500 });
   }
@@ -84,6 +87,7 @@ export async function POST(request: Request) {
     if (!row) return NextResponse.json({ error: "Insert failed" }, { status: 500 });
     return NextResponse.json(rowToCategory(row));
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("POST /api/categories");
     console.error(e);
     if (e instanceof Error && e.message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });

@@ -1,6 +1,7 @@
 import { auth, clerkClient } from "@clerk/nextjs/server";
 import { sql } from "@/lib/db";
-import { apiJson } from "@/lib/api-response";
+import { apiJson, apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 export async function DELETE() {
   const { userId } = await auth();
@@ -35,6 +36,7 @@ export async function DELETE() {
 
     return apiJson({ ok: true });
   } catch (error) {
+    if (isDbUnavailableError(error)) return apiDbUnavailable("DELETE /api/account");
     console.error("[account deletion]", error);
     return apiJson(
       {

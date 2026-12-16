@@ -4,10 +4,12 @@ import { sql } from "@/lib/db";
 import { inspectInboxMessage, smsRequest, type InboxRow } from "@/lib/sms-inbox";
 import { importSms, type SmsImportEdits } from "@/lib/sms-import-service";
 import { assertDistinctAccounts } from "@/lib/transfers";
+import { apiDbUnavailable, withDbFallback } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 export const maxDuration = 60;
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const { userId } = await auth();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
@@ -61,11 +63,15 @@ export async function POST(request: Request) {
         await sql`UPDATE sms_inbox SET status = 'synced', transaction_id = ${transactionId}, updated_at = now() WHERE user_id = ${userId} AND id = ${row.id}`;
         results.push({ id: row.id, status: "synced" });
       } catch (e) {
+        if (isDbUnavailableError(e)) throw e;
         results.push({ id: row.id, status: "failed", error: e instanceof Error ? e.message : "Could not sync" });
       }
     }
     return NextResponse.json({ results });
-  } catch {
+  } catch (error) {
+    if (isDbUnavailableError(error)) return apiDbUnavailable("POST /api/sms/inbox/action");
     return NextResponse.json({ error: "Could not process messages" }, { status: 500 });
   }
 }
+
+export const POST = withDbFallback("POST /api/sms/inbox/action", handlePOST);

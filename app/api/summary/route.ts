@@ -4,6 +4,8 @@ import { sql } from "@/lib/db";
 import { getBajetiScope } from "@/lib/bajeti-scope";
 import { readLedgerMonths } from "@/lib/ledger";
 import type { LedgerLine } from "@/lib/ledger-types";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 type Summary = {
   income: number;
@@ -142,6 +144,7 @@ export async function GET(request: Request) {
       ),
     });
   } catch (error) {
+    if (isDbUnavailableError(error)) return apiDbUnavailable("GET /api/summary");
     console.error(error);
     if (error instanceof Error && error.message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });

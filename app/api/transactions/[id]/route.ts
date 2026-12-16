@@ -23,6 +23,8 @@ import {
   findTransferGroupMate,
   updateTransferPair,
 } from "@/lib/transfers";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 async function hydrateAddedByNames(rows: TransactionRow[], groupId: string | null) {
   if (!groupId || rows.length === 0) return rows;
@@ -176,6 +178,7 @@ export async function PATCH(
         const row = await fetchTransactionById(userId, scope.groupId, outLeg.id);
         return NextResponse.json(rowToTransaction(row ?? outLeg));
       } catch (err) {
+        if (isDbUnavailableError(err)) throw err;
         const message = err instanceof Error ? err.message : "Failed to update transfer";
         return NextResponse.json({ error: message }, { status: 400 });
       }
@@ -249,6 +252,7 @@ export async function PATCH(
     }
     return NextResponse.json(rowToTransaction(row));
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("PATCH /api/transactions/[id]");
     console.error(e);
     if (e instanceof Error && e.message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -307,6 +311,7 @@ export async function DELETE(
     await deleteCloudinaryAttachments(attachments);
     return NextResponse.json({ ok: true, deletedIds: [row.id] });
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("DELETE /api/transactions/[id]");
     console.error(e);
     if (e instanceof Error && e.message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });

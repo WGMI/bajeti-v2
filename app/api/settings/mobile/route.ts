@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { sql } from "@/lib/db";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 const CURRENCY_CODES = ["USD", "EUR", "GBP", "TZS", "KES", "NGN", "ZAR", "INR"] as const;
 const DATE_FORMATS = ["short", "medium", "long"] as const;
@@ -100,6 +102,7 @@ export async function GET() {
     ]);
     return NextResponse.json(toResponse(shared, mobile));
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("GET /api/settings/mobile");
     console.error(e);
     return NextResponse.json({ error: "Failed to fetch mobile settings" }, { status: 500 });
   }
@@ -212,6 +215,7 @@ export async function PATCH(request: Request) {
 
     return NextResponse.json(toResponse(nextShared, nextMobile));
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("PATCH /api/settings/mobile");
     console.error(e);
     return NextResponse.json({ error: "Failed to update mobile settings" }, { status: 500 });
   }

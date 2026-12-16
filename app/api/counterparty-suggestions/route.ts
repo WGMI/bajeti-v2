@@ -4,6 +4,8 @@ import { sql } from "@/lib/db";
 import { effectiveCounterpartyFromTransaction } from "@/lib/counterparty-helpers";
 import { decryptOptionalText, decryptText } from "@/lib/text-encryption";
 import type { CategoryType } from "@/lib/budget-types";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 const WINDOW_DAYS = 90;
 const MIN_OCCURRENCES = 3;
@@ -102,6 +104,7 @@ export async function GET() {
       suggestions,
     });
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("GET /api/counterparty-suggestions");
     console.error("[GET /api/counterparty-suggestions]", e);
     return NextResponse.json(
       { error: "Failed to load suggestions" },

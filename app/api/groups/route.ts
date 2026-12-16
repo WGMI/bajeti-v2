@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { sql } from "@/lib/db";
 import { addGroupAuditEvent } from "@/lib/groups";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 type GroupListRow = {
   id: string;
@@ -53,6 +55,7 @@ export async function GET() {
     `) as GroupListRow[];
     return NextResponse.json({ groups: rows.map(rowToGroup) });
   } catch (error) {
+    if (isDbUnavailableError(error)) return apiDbUnavailable("GET /api/groups");
     console.error(error);
     return NextResponse.json({ error: "Failed to fetch groups" }, { status: 500 });
   }
@@ -113,6 +116,7 @@ export async function POST(request: Request) {
       createdAt: group.created_at,
     });
   } catch (error) {
+    if (isDbUnavailableError(error)) return apiDbUnavailable("POST /api/groups");
     console.error(error);
     return NextResponse.json({ error: "Failed to create group" }, { status: 500 });
   }

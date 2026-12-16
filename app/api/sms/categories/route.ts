@@ -3,6 +3,8 @@ import { auth } from "@clerk/nextjs/server";
 import { sql } from "@/lib/db";
 import { DEFAULT_CATEGORIES } from "@/lib/budget-types";
 import type { CategoryType } from "@/lib/budget-types";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 type CategoryRow = { id: string; name: string; type: string; is_default: boolean };
 
@@ -51,6 +53,7 @@ export async function GET() {
 
     return NextResponse.json((rows as CategoryRow[]).map(rowToCategory));
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("GET /api/sms/categories");
     console.error("[GET /api/sms/categories]", e);
     return NextResponse.json({ error: "Failed to fetch categories" }, { status: 500 });
   }

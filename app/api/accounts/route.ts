@@ -3,6 +3,8 @@ import { auth } from "@clerk/nextjs/server";
 import { sql } from "@/lib/db";
 import { listAccountsForUser, rowToAccount } from "@/lib/accounts";
 import { getBajetiScope, requireBajetiPermission } from "@/lib/bajeti-scope";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 export async function GET(request: Request) {
   const { userId } = await auth();
@@ -21,6 +23,7 @@ export async function GET(request: Request) {
       }))
     );
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("GET /api/accounts");
     console.error(e);
     return NextResponse.json({ error: "Failed to fetch accounts" }, { status: 500 });
   }
@@ -52,6 +55,7 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ ...rowToAccount(row), balance: 0 });
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("POST /api/accounts");
     console.error(e);
     if (e instanceof Error && e.message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });

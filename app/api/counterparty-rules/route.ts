@@ -20,6 +20,8 @@ import {
   validateTransferToAccountId,
 } from "@/lib/counterparty-transfer-accounts";
 import { listAccountsForUser } from "@/lib/accounts";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 type TxRow = {
   id: string;
@@ -108,6 +110,7 @@ export async function GET() {
     }));
     return NextResponse.json({ rules });
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("GET /api/counterparty-rules");
     console.error("[GET /api/counterparty-rules]", e);
     return NextResponse.json(
       { error: "Failed to load rules" },
@@ -185,7 +188,8 @@ export async function POST(request: Request) {
           userId,
           transferToAccountIdParsed
         );
-      } catch {
+      } catch (error) {
+        if (isDbUnavailableError(error)) throw error;
         return NextResponse.json(
           { error: "Transfer destination account not found" },
           { status: 400 }
@@ -277,6 +281,7 @@ export async function POST(request: Request) {
       transactions: updatedRows.map((row) => rowToTransaction(row, userId)),
     });
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("POST /api/counterparty-rules");
     console.error("[POST /api/counterparty-rules]", e);
     return NextResponse.json(
       { error: "Failed to save mapping" },

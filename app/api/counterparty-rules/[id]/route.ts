@@ -14,6 +14,8 @@ import {
   parseTransferToAccountIdFromBody,
   validateTransferToAccountId,
 } from "@/lib/counterparty-transfer-accounts";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 type TxRow = {
   id: string;
@@ -44,6 +46,7 @@ export async function DELETE(
     }
     return NextResponse.json({ ok: true });
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("DELETE /api/counterparty-rules/[id]");
     console.error("[DELETE /api/counterparty-rules/[id]]", e);
     return NextResponse.json({ error: "Failed to delete rule" }, { status: 500 });
   }
@@ -128,7 +131,8 @@ export async function PATCH(
           userId,
           transferToAccountIdParsed
         );
-      } catch {
+      } catch (error) {
+        if (isDbUnavailableError(error)) throw error;
         return NextResponse.json(
           { error: "Transfer destination account not found" },
           { status: 400 }
@@ -195,6 +199,7 @@ export async function PATCH(
 
     return NextResponse.json({ updatedCount: matchingIds.length });
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("PATCH /api/counterparty-rules/[id]");
     console.error("[PATCH /api/counterparty-rules/[id]]", e);
     return NextResponse.json({ error: "Failed to update rule" }, { status: 500 });
   }

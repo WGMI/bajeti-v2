@@ -23,6 +23,8 @@ import {
   encryptOptionalText,
   encryptText,
 } from "@/lib/text-encryption";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 function sha256(input: string): string {
   return createHash("sha256").update(input).digest("hex");
@@ -336,6 +338,7 @@ export async function GET(request: Request) {
       totalExpense,
     });
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("GET /api/transactions");
     console.error(e);
     if (e instanceof Error && e.message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -439,6 +442,7 @@ export async function POST(request: Request) {
         }
         return NextResponse.json(transactionCreateResponse(outLeg, "created"));
       } catch (err) {
+        if (isDbUnavailableError(err)) throw err;
         if (hashedIdempotencyKey) {
           const existing = await fetchTransactionByIdempotency(userId, scope.groupId, hashedIdempotencyKey, normalizedIdempotencyKey);
           if (existing) return NextResponse.json(transactionCreateResponse(existing, "duplicate"));
@@ -524,6 +528,7 @@ export async function POST(request: Request) {
     }
     return NextResponse.json(transactionCreateResponse(row, "created"));
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("POST /api/transactions");
     console.error(e);
     if (e instanceof Error && e.message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });

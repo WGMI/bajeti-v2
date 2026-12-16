@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { sql } from "@/lib/db";
 import { requireBajetiPermission } from "@/lib/bajeti-scope";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 export async function DELETE(
   _request: Request,
@@ -28,6 +30,7 @@ export async function DELETE(
     }
     return NextResponse.json({ ok: true });
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("DELETE /api/budgets/[id]");
     console.error(e);
     if (e instanceof Error && e.message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });

@@ -3,6 +3,8 @@ import { auth } from "@clerk/nextjs/server";
 import { sql } from "@/lib/db";
 import { requireBajetiPermission } from "@/lib/bajeti-scope";
 import type { CategoryType } from "@/lib/budget-types";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 type CategoryRow = { id: string; name: string; type: string; is_default: boolean };
 
@@ -47,6 +49,7 @@ export async function PATCH(
     }
     return NextResponse.json(rowToCategory(row));
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("PATCH /api/categories/[id]");
     console.error(e);
     if (e instanceof Error && e.message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -154,6 +157,7 @@ export async function DELETE(
     `;
     return NextResponse.json({ ok: true });
   } catch (e) {
+    if (isDbUnavailableError(e)) return apiDbUnavailable("DELETE /api/categories/[id]");
     console.error(e);
     if (e instanceof Error && e.message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });

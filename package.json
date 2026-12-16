@@ -17,7 +17,8 @@
     "migrate:sms-egress": "node scripts/run-sql-migration.mjs scripts/migrate-sms-egress.sql",
     "migrate:ledger-months": "node scripts/run-sql-migration.mjs scripts/migrate-ledger-months.sql",
     "test:sms-inbox": "node --test scripts/test-sms-inbox.mjs",
-    "test:ledger": "node --test scripts/test-ledger.mjs"
+    "test:ledger": "node --test scripts/test-ledger.mjs",
+    "test:db-availability": "node --test scripts/test-db-availability.mjs"
   },
   "dependencies": {
     "@clerk/nextjs": "^6.37.3",

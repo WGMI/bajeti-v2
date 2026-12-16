@@ -3,6 +3,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Account, BajetiGroupScope, BudgetPlan, Category, Transaction } from "./budget-types";
 import type { LedgerMonth } from "./ledger-types";
+import {
+  ApiError,
+  NETWORK_OFFLINE_CODE,
+  NETWORK_OFFLINE_MESSAGE,
+  isOfflineError,
+  noteApiFailure,
+  noteApiSuccess,
+  onReconnect,
+} from "./connectivity";
 
 const API = "/api";
 /** The store keeps only the latest transactions; totals come from the monthly ledger. */
@@ -13,19 +22,32 @@ async function fetchJson<T>(
   options?: RequestInit,
   groupId?: string | null
 ): Promise<T> {
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(groupId ? { "x-bajeti-group-id": groupId } : {}),
-      ...options?.headers,
-    },
-    credentials: "same-origin",
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error((err as { error?: string }).error ?? "Request failed");
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...(groupId ? { "x-bajeti-group-id": groupId } : {}),
+        ...options?.headers,
+      },
+      credentials: "same-origin",
+    });
+  } catch {
+    const offline = new ApiError(NETWORK_OFFLINE_MESSAGE, 0, NETWORK_OFFLINE_CODE);
+    noteApiFailure(offline);
+    throw offline;
   }
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({ error: res.statusText }))) as {
+      error?: string;
+      code?: string;
+    };
+    const apiError = new ApiError(err.error ?? "Request failed", res.status, err.code);
+    noteApiFailure(apiError);
+    throw apiError;
+  }
+  noteApiSuccess();
   return res.json();
 }
 
@@ -95,6 +117,8 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   const [selectedGroupId, setSelectedGroupIdState] = useState<string | null>(null);
   const [dataScope, setDataScope] = useState<string | null | undefined>(undefined);
   const requestVersion = useRef(0);
+  /** Scope whose data is currently loaded (undefined when nothing is). */
+  const loadedScope = useRef<string | null | undefined>(undefined);
   const selectedGroup = useRef<string | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -150,9 +174,14 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       setLedger(ledgerRes.months);
       setBudgetPlans(budgets);
       setDataScope(selectedGroupId);
+      loadedScope.current = selectedGroupId;
     } catch (e) {
       if (version !== requestVersion.current) return;
+      // During an outage keep what's already on screen for this scope; the offline banner
+      // explains it, and the data reloads when the database is back.
+      if (isOfflineError(e) && loadedScope.current === selectedGroupId) return;
       setError(e instanceof Error ? e.message : "Failed to load data");
+      loadedScope.current = undefined;
       setAccounts([]);
       setCategories([]);
       setTransactions([]);
@@ -167,6 +196,9 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  // Reload everything once the database is reachable again.
+  useEffect(() => onReconnect(() => void fetchData()), [fetchData]);
 
   const refreshTotals = useCallback(async () => {
     const scope = selectedGroupId;

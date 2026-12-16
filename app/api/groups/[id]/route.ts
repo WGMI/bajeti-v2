@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { sql } from "@/lib/db";
 import { addGroupAuditEvent, requireGroupPermission } from "@/lib/groups";
+import { apiDbUnavailable } from "@/lib/api-response";
+import { isDbUnavailableError } from "@/lib/db-availability";
 
 export async function GET(
   _request: Request,
@@ -74,6 +76,7 @@ export async function GET(
       transactionsByMember,
     });
   } catch (error) {
+    if (isDbUnavailableError(error)) return apiDbUnavailable("GET /api/groups/[id]");
     const message = error instanceof Error ? error.message : "";
     if (message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -133,6 +136,7 @@ export async function PATCH(
     });
     return NextResponse.json(group);
   } catch (error) {
+    if (isDbUnavailableError(error)) return apiDbUnavailable("PATCH /api/groups/[id]");
     const message = error instanceof Error ? error.message : "";
     if (message === "Forbidden") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
